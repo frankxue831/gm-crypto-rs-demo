@@ -53,7 +53,7 @@ done
 # "B<idx>: " so a content diff identifies *which* block diverged.
 extract_blocks() {
     awk '
-        /^`{3,}/ {
+        /^```/ {
             # Extract the fence string (length matters for nested fences).
             match($0, /^`+/)
             fence_len = RLENGTH
