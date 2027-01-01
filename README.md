@@ -175,6 +175,17 @@ cover X.509-with-SM2, SM2 key exchange, and the TLCP primitives.
 
 ## Test
 
+When updating `gmcrypto-core`, run the version check before any Cargo command
+can refresh `Cargo.lock`. It compares the exact pin in `Cargo.toml` with the
+lockfile and the single-line dependency declarations in both READMEs, both
+guides, `AGENTS.md` and `CLAUDE.md`. The check and its regression tests use
+Python 3.11 or newer with the standard library only.
+
+```bash
+./scripts/check-version-sync.sh
+python3 scripts/test-version-sync.py
+```
+
 Run the default tests and then the tests with every optional feature enabled:
 
 ```bash

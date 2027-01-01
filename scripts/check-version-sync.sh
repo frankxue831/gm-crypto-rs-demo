@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Compare the published crate pin with the lockfile and copyable declarations.
+# Run before Cargo can refresh a stale lockfile. Requires Python 3.11+ (tomllib).
+set -euo pipefail
+
+if [ "$#" -ne 0 ]; then
+    echo "usage: $0 (run from the repo root)" >&2
+    exit 2
+fi
+
+exec python3 - <<'PY'
+from pathlib import Path
+import re
+import sys
+
+if sys.version_info < (3, 11):
+    sys.exit("check-version-sync requires Python 3.11 or newer")
+import tomllib
+
+CRATE = "gmcrypto-core"
+DOCS = (
+    "README.md", "README.zh-CN.md",
+    "docs/using-gmcrypto-core.md", "docs/using-gmcrypto-core.zh-CN.md",
+    "AGENTS.md", "CLAUDE.md",
+)
+
+
+def read_toml(name):
+    try:
+        with open(name, "rb") as source:
+            return tomllib.load(source)
+    except tomllib.TOMLDecodeError as exc:
+        sys.exit(f"{name}: {exc}")
+
+
+def version(spec):
+    # Both the simple string and feature-bearing inline table forms occur.
+    return spec.get("version") if isinstance(spec, dict) else spec
+
+
+def check_doc(name, pin):
+    # The demo uses one-line TOML assignments, either on their own line
+    # or inside a Markdown code span. Plain release history is out of scope.
+    found = False
+    for number, line in enumerate(Path(name).read_text(encoding="utf-8").splitlines(), 1):
+        for match in re.finditer(r"(?:^|`)[ \t]*(gmcrypto-core\s*=[^`]*)", line):
+            found = True
+            try:
+                actual = version(tomllib.loads(match[1])[CRATE])
+            except tomllib.TOMLDecodeError as exc:
+                yield f"{name}:{number}: invalid {CRATE} declaration ({exc})"
+                continue
+            if actual != pin:
+                yield f"{name}:{number}: expected {CRATE} {pin}, found {actual!r}"
+    if not found:
+        yield f"{name}: missing {CRATE} declaration (expected {pin})"
+
+
+def check():
+    manifest = read_toml("Cargo.toml")
+    pin = version(manifest.get("dependencies", {}).get(CRATE))
+    if not isinstance(pin, str) or not re.fullmatch(r"=[0-9]+\.[0-9]+\.[0-9]+", pin):
+        yield f"Cargo.toml: expected exact {CRATE} =X.Y.Z, found {pin!r}"
+        return
+
+    lock = read_toml("Cargo.lock")
+    locked = [p.get("version") for p in lock.get("package", []) if p.get("name") == CRATE]
+    if locked != [pin[1:]]:
+        yield f"Cargo.lock: expected one {CRATE} {pin[1:]}, found {locked!r}"
+
+    for name in DOCS:
+        yield from check_doc(name, pin)
+
+
+try:
+    errors = list(check())
+except OSError as exc:
+    sys.exit(f"Cannot check {CRATE}: {exc}")
+if errors:
+    sys.exit("\n".join(errors))
+print(f"OK: {CRATE} pin matches Cargo.lock and all {len(DOCS)} documents")
+PY

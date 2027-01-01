@@ -182,6 +182,16 @@ cargo run -- pbkdf2 password 73616c74 10000 32
 <a id="test"></a>
 ## 测试
 
+升级 `gmcrypto-core` 时，请在运行可能刷新 `Cargo.lock` 的 Cargo 命令前检查版本。
+脚本以 `Cargo.toml` 中钉住的精确版本为准，核对锁文件以及中英文 README、
+中英文指南、`AGENTS.md` 和 `CLAUDE.md` 中的单行依赖声明。
+检查脚本及其回归测试只使用 Python 3.11 或更新版本的标准库。
+
+```bash
+./scripts/check-version-sync.sh
+python3 scripts/test-version-sync.py
+```
+
 先运行默认测试,再运行启用全部可选特性的测试:
 
 ```bash

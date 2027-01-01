@@ -9,6 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check the published dependency pin before Cargo can update the lockfile
+        run: |
+          ./scripts/check-version-sync.sh
+          python3 scripts/test-version-sync.py
       - uses: dtolnay/rust-toolchain@1.87
         with:
           components: clippy, rustfmt
