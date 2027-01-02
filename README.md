@@ -179,6 +179,9 @@ When updating `gmcrypto-core`, run the version check before Cargo can refresh
 `Cargo.lock`. The script requires an exact crates.io pin in `Cargo.toml`.
 It accepts dependency tables with `features` or `registry = "crates-io"` and
 rejects `path`, `git` and custom registries even when the version matches.
+It also rejects root `Cargo.toml` overrides of `gmcrypto-core` in `[patch]`
+(including `package` aliases and URL tables) and `[replace]` (including
+source-qualified package IDs). It does not read user-level Cargo configuration.
 `Cargo.lock` must contain exactly one `gmcrypto-core` entry with that version
 and the crates.io `source`.
 

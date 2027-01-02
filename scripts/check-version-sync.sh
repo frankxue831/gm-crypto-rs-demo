@@ -31,12 +31,22 @@ def read_toml(name):
         with open(name, "rb") as source:
             return tomllib.load(source)
     except tomllib.TOMLDecodeError as exc:
-        sys.exit(f"{name}: {exc}")
+        # Duplicate table errors can include a private source URL in the key.
+        location = re.search(r" \(at (?:line \d+, column \d+|end of document)\)$", str(exc))
+        sys.exit(f"{name}: invalid TOML{location[0] if location else ''}")
 
 
 def version(spec):
     # Both the simple string and feature-bearing inline table forms occur.
     return spec.get("version") if isinstance(spec, dict) else spec
+
+
+def replacement_name(package_id):
+    # A source-qualified ID can end in #name@version or /name#version.
+    source, _, package = package_id.rpartition("#")
+    if source and re.match(r"\d+\.", package):
+        return source.partition("?")[0].rstrip("/").rsplit("/", 1)[-1]
+    return re.split(r"[:@\s]", package, maxsplit=1)[0]
 
 
 def check_doc(name, pin):
@@ -69,6 +79,15 @@ def check():
             yield f"Cargo.toml: {CRATE} registry must be crates-io"
         if spec.get("package", CRATE) != CRATE:
             yield f"Cargo.toml: {CRATE} cannot refer to another package"
+
+    # A root override can redirect a valid pin before Cargo updates the lockfile.
+    for patches in manifest.get("patch", {}).values():
+        for alias, patch in patches.items():
+            name = patch.get("package", alias) if isinstance(patch, dict) else alias
+            if name == CRATE:
+                yield f"Cargo.toml: [patch] must not override {CRATE}"
+    if any(replacement_name(key) == CRATE for key in manifest.get("replace", {})):
+        yield f"Cargo.toml: [replace] must not override {CRATE}"
 
     pin = version(spec)
     if not isinstance(pin, str) or not re.fullmatch(r"=[0-9]+\.[0-9]+\.[0-9]+", pin):

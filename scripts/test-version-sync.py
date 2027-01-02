@@ -31,9 +31,14 @@ class VersionSync(unittest.TestCase):
     def write(self, name, text):
         (self.root / name).write_text(text, encoding="utf-8")
 
+    def write_override(self, table):
+        # Keep the direct pin and the pre-override crates.io lockfile valid.
+        self.write("Cargo.toml", f'[dependencies]\n{PIN}\n\n{table}\n')
+
     def check(self, code, *details):
         run = subprocess.run([CHECK], cwd=self.root, capture_output=True, text=True)
         self.assertNotIn(OTHER_URL, run.stdout + run.stderr)
+        self.assertNotIn("../local", run.stdout + run.stderr)
         self.assertEqual(run.returncode, code, run.stdout + run.stderr)
         for detail in details:
             self.assertIn(detail, run.stderr)
@@ -91,6 +96,42 @@ class VersionSync(unittest.TestCase):
                 self.write("Cargo.toml", '[dependencies.gmcrypto-core]\n'
                            f'version = "=2.3.4"\n{key} = {value}\n')
                 self.check(1, "Cargo.toml", "gmcrypto-core", key)
+
+    def test_patch_overrides(self):
+        for table in (
+            '[patch.crates-io]\ngmcrypto-core = { path = "../local" }',
+            f'[patch.crates-io]\nalias = {{ package = "gmcrypto-core", git = "{OTHER_URL}" }}',
+            f'[patch."{OTHER_URL}"]\ngmcrypto-core = {{ path = "../local" }}',
+        ):
+            with self.subTest(table=table):
+                self.write_override(table)
+                self.check(1, "Cargo.toml", "[patch]", "gmcrypto-core")
+
+    def test_replace_overrides(self):
+        for package_id in (
+            "gmcrypto-core:2.3.4", "gmcrypto-core@2.3.4", "gmcrypto-core 2.3.4",
+            f"registry+{OTHER_URL}#gmcrypto-core:2.3.4",
+            f"git+{OTHER_URL}#gmcrypto-core@2.3.4",
+            f"{OTHER_URL}/gmcrypto-core#2.3.4",
+        ):
+            with self.subTest(package_id=package_id):
+                self.write_override(f'[replace]\n"{package_id}" = {{ path = "../local" }}')
+                self.check(1, "Cargo.toml", "[replace]", "gmcrypto-core")
+
+    def test_unrelated_overrides(self):
+        for table in (
+            '[patch.crates-io]\ngmcrypto-core-extra = { path = "../local" }',
+            f'[patch."{OTHER_URL}/gmcrypto-core"]\nalias = {{ package = "other", path = "../local" }}',
+            '[replace]\n"gmcrypto-core-extra:2.3.4" = { path = "../local" }',
+            f'[replace]\n"{OTHER_URL}/gmcrypto-core#other@2.3.4" = {{ path = "../local" }}',
+        ):
+            with self.subTest(table=table):
+                self.write_override(table)
+                self.check(0)
+
+    def test_duplicate_patch_table_does_not_expose_url(self):
+        self.write_override(f'[patch."{OTHER_URL}"]\n[patch."{OTHER_URL}"]')
+        self.check(1, "Cargo.toml")
 
     def test_missing_locked_source(self):
         self.write("Cargo.lock", LOCKED + '[[package]]\nname = "other"\n'
