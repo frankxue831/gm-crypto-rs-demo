@@ -11,7 +11,7 @@ on tooling, this file wins.
 ```bash
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
-cargo test                                            # 1 unit test + 24 CLI smoke tests (23 on non-Unix)
+cargo test                                            # 1 unit test + 30 CLI smoke tests (29 on non-Unix)
 cargo test --all-features                             # same tests under feature-gated build (separate CI step)
 cargo run --example sm3_hashing                       # + hmac_and_kdf, sm2_sign_verify,
                                                       #   sm2_encrypt_decrypt, sm2_key_encoding, sm4_cbc_ctr
@@ -37,8 +37,8 @@ cargo run -- tour                                     # CLI walkthrough of all p
   `sample_public_key`/`os_rng`) + canonical demo fixtures as `pub const`:
   `DEMO_SM4_KEY/IV` (CBC), `DEMO_HMAC_KEY/MSG` (RFC 4231 inputs),
   `DEMO_PBKDF2_{PASSWORD,SALT,ITER,LEN}` (RFC 6070 inputs). CLI + examples both import these.
-- `src/main.rs` — the CLI (`hash`/`hash-stdin`/`sign`/`verify`/`encrypt`/`decrypt`/`sm4-*`/
-  `hmac`/`pbkdf2`/`key-info`/`tour`).
+- `src/main.rs` — the CLI (`hash`/`hash-stdin`/`sign`/`sign-stdin`/`verify`/`verify-stdin`/
+  `encrypt`/`decrypt`/`sm4-*`/`hmac`/`pbkdf2`/`key-info`/`tour`).
 - `examples/data/` — public GM/T 0015 / TLCP certificate DERs (`x509_sm2`, `tlcp_chain`).
 - `examples/` — 19 self-verifying cookbook examples; CI builds and runs them all.
   Default-feature: `sm3_hashing`, `hmac_and_kdf`, `sm2_sign_verify`, `sm2_encrypt_decrypt`,

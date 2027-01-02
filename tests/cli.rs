@@ -52,20 +52,24 @@ fn hash_prints_known_sm3_digest() {
     );
 }
 
-// Expected SM3 digests were computed independently with Python's hashlib.
-fn assert_stdin_hash(input: &[u8], expected: &str) {
+fn run_with_stdin(args: &[&str], input: &[u8]) -> std::process::Output {
     let mut child = Command::new(BIN)
-        .arg("hash-stdin")
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("run hash-stdin");
+        .expect("run demo");
     let written = child.stdin.take().expect("piped stdin").write_all(input);
-    let output = child.wait_with_output().expect("wait for hash-stdin");
-
-    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let output = child.wait_with_output().expect("wait for demo");
     written.expect("write stdin");
+    output
+}
+
+// Expected SM3 digests were computed independently with Python's hashlib.
+fn assert_stdin_hash(input: &[u8], expected: &str) {
+    let output = run_with_stdin(&["hash-stdin"], input);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
     assert!(output.stderr.is_empty(), "stderr: {}", stderr(&output));
     assert_eq!(stdout(&output), format!("{expected}\n"));
 }
@@ -129,20 +133,29 @@ fn hash_stdin_rejects_extra_arguments_and_shows_usage() {
     );
 }
 
+// On Unix a directory makes premature reads fail. Elsewhere, use the default EOF.
+fn run_with_unreadable_stdin(args: &[&str]) -> std::process::Output {
+    let mut command = Command::new(BIN);
+    command.args(args);
+    #[cfg(unix)]
+    command.stdin(std::fs::File::open(".").expect("open directory"));
+    command.output().expect("run demo")
+}
+
 #[cfg(unix)]
 #[test]
-fn hash_stdin_reports_read_errors_without_a_digest() {
-    // A directory can be opened as stdin, but reading it fails on macOS and Linux.
-    let directory = std::fs::File::open(".").expect("open directory");
-    let output = Command::new(BIN)
-        .arg("hash-stdin")
-        .stdin(directory)
-        .output()
-        .expect("run hash-stdin");
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    let err = stderr(&output);
-    assert!(err.contains("read stdin"), "stderr: {err}");
+fn stdin_commands_report_read_errors_without_output() {
+    for args in [
+        &["hash-stdin"][..],
+        &["sign-stdin"],
+        &["verify-stdin", KAT_SIG_DEFAULT],
+    ] {
+        let output = run_with_unreadable_stdin(args);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let err = stderr(&output);
+        assert!(err.starts_with("failed to read stdin: "), "stderr: {err}");
+    }
 }
 
 #[test]
@@ -177,6 +190,126 @@ fn sign_and_verify_accept_custom_signer_id() {
     let wrong_id = run(&["verify", "hello", sig_hex, "--id", "bob@example"]);
     assert!(!wrong_id.status.success());
     assert_eq!(stdout(&wrong_id), "invalid\n");
+}
+
+fn signature_hex(output: std::process::Output) -> String {
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert!(output.stderr.is_empty());
+    let mut sig = stdout(&output);
+    assert_eq!(sig.pop(), Some('\n'));
+    assert!(sig.starts_with("30"));
+    assert!(sig.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    sig
+}
+
+fn assert_valid(output: std::process::Output) {
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "valid\n");
+    assert!(output.stderr.is_empty());
+}
+
+fn assert_invalid(output: std::process::Output) {
+    assert_eq!(output.status.code(), Some(1), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "invalid\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn sm2_stdin_round_trips_raw_bytes_and_rejects_tampering() {
+    let mut large = b"0123456789abcdef".repeat(4096);
+    large.extend_from_slice(b"end");
+    for (input, tampered) in [
+        (b"".as_slice(), b"x".as_slice()),
+        (b"hello\n", b"hello"),
+        (b"\x00\xff\x80", b"\x00\xfe\x80"),
+        (&large, &large[..large.len() - 1]),
+    ] {
+        let sig = signature_hex(run_with_stdin(&["sign-stdin"], input));
+        assert_valid(run_with_stdin(&["verify-stdin", &sig], input));
+        assert_invalid(run_with_stdin(&["verify-stdin", &sig], tampered));
+    }
+}
+
+#[test]
+fn sm2_stdin_interoperates_with_literal_messages_and_custom_ids() {
+    // 20 KiB spans two 8 KiB buffers and a partial tail, and fits in Windows argv.
+    let large = "0123456789".repeat(2048);
+    for message in ["-", "--stdin", &large] {
+        let sig = signature_hex(run(&["sign", message]));
+        assert_valid(run_with_stdin(&["verify-stdin", &sig], message.as_bytes()));
+
+        let sig = signature_hex(run_with_stdin(&["sign-stdin"], message.as_bytes()));
+        assert_valid(run(&["verify", message, &sig]));
+    }
+
+    let id = KAT_SIGNER_ID_ALICE;
+    let sig = signature_hex(run_with_stdin(&["sign-stdin", "--id", id], b"hello\n"));
+    assert_valid(run(&["verify", "hello\n", &sig, "--id", id]));
+    assert_invalid(run(&["verify", "hello\n", &sig]));
+}
+
+#[test]
+fn verify_stdin_accepts_pinned_kat_signatures_and_rejects_a_wrong_id() {
+    let input = KAT_MESSAGE.as_bytes();
+    assert_valid(run_with_stdin(&["verify-stdin", KAT_SIG_DEFAULT], input));
+    assert_valid(run_with_stdin(
+        &["verify-stdin", KAT_SIG_ALICE, "--id", KAT_SIGNER_ID_ALICE],
+        input,
+    ));
+    assert_invalid(run_with_stdin(
+        &["verify-stdin", KAT_SIG_ALICE, "--id", "bob@example"],
+        input,
+    ));
+}
+
+#[test]
+fn sm2_stdin_rejects_bad_arguments_and_shows_usage_before_reading() {
+    for args in [
+        &["sign-stdin", "message"][..],
+        &["sign-stdin", "--id"],
+        &["sign-stdin", "--wrong", "alice"],
+        &["verify-stdin"],
+        &["verify-stdin", KAT_SIG_DEFAULT, "--id"],
+        &["verify-stdin", KAT_SIG_DEFAULT, "--wrong", "alice"],
+    ] {
+        let output = run_with_unreadable_stdin(args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let err = stderr(&output);
+        assert!(err.starts_with(&format!("unknown or invalid command: {}", args[0])));
+        assert!(err.contains("gm-crypto-rs-demo sign-stdin [--id <signer-id>]"));
+        assert!(
+            err.contains("gm-crypto-rs-demo verify-stdin <der-signature-hex> [--id <signer-id>]")
+        );
+    }
+}
+
+#[test]
+fn verify_stdin_rejects_bad_hex_before_reading() {
+    for (hex, error) in [
+        ("zz", "invalid hex character: z"),
+        ("a", "hex input must have an even number of characters"),
+    ] {
+        let output = run_with_unreadable_stdin(&["verify-stdin", hex]);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(stderr(&output).starts_with(error));
+    }
+}
+
+#[test]
+fn sm2_stdin_rejects_oversized_signer_ids_before_reading() {
+    let id = "a".repeat(8192);
+    let signed = run_with_unreadable_stdin(&["sign-stdin", "--id", &id]);
+    assert_eq!(signed.status.code(), Some(2));
+    assert!(signed.stdout.is_empty());
+    assert!(stderr(&signed).starts_with("signing failed\n"));
+    assert_invalid(run_with_unreadable_stdin(&[
+        "verify-stdin",
+        KAT_SIG_DEFAULT,
+        "--id",
+        &id,
+    ]));
 }
 
 #[test]

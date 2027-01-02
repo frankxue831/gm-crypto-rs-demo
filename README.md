@@ -64,6 +64,26 @@ sig=$(cargo run --quiet -- sign hello --id alice@example)
 cargo run -- verify hello "$sig" --id alice@example
 ```
 
+For a pipeline or file, use `sign-stdin [--id <signer-id>]` and
+`verify-stdin <der-signature-hex> [--id <signer-id>]`. Both stream raw bytes
+until EOF, including any trailing newline. Omit `--id` on both commands to
+use the default signer ID.
+
+```bash
+sig=$(printf '%s' hello | cargo run --quiet -- sign-stdin)
+printf '%s' hello | cargo run --quiet -- verify-stdin "$sig"
+
+sig=$(cargo run --quiet -- sign-stdin --id alice@example < examples/data/x509_leaf.der)
+cargo run --quiet -- verify-stdin "$sig" --id alice@example < examples/data/x509_leaf.der
+```
+
+After EOF, `sign-stdin` prints the `DER` signature in lowercase hex followed by
+a newline. `verify-stdin` prints `valid` (exit 0) or `invalid` (exit 1).
+When the message bytes and signer ID match, `verify` accepts signatures from
+`sign-stdin` and `verify-stdin` accepts signatures from `sign`. `sign -` and
+`sign --stdin` still sign literal arguments. On a read error, both streaming
+commands report the error on `stderr` and exit nonzero with empty `stdout`.
+
 Encrypt and decrypt with SM2:
 
 ```bash
@@ -105,7 +125,7 @@ demonstrate the fuller SDK APIs.
 | SM3 hashing (GB/T 32905) | `hash <message>` / `hash-stdin` | [`sm3_hashing`](examples/sm3_hashing.rs) | [§1](docs/using-gmcrypto-core.md#1-sm3-hashing) |
 | HMAC-SM3 message authentication | `hmac <key-hex> <msg>` | [`hmac_and_kdf`](examples/hmac_and_kdf.rs) | [§2](docs/using-gmcrypto-core.md#2-message-authentication-and-key-derivation-hmac-sm3-pbkdf2) |
 | PBKDF2-HMAC-SM3 password stretching | `pbkdf2 <pw> <salt-hex> <iter> <len>` | [`hmac_and_kdf`](examples/hmac_and_kdf.rs) | [§2](docs/using-gmcrypto-core.md#2-message-authentication-and-key-derivation-hmac-sm3-pbkdf2) |
-| SM2 digital signatures (GB/T 32918.2) | `sign` / `verify` | [`sm2_sign_verify`](examples/sm2_sign_verify.rs) | [§3](docs/using-gmcrypto-core.md#3-sm2-digital-signatures) |
+| SM2 digital signatures (GB/T 32918.2) | `sign` / `sign-stdin` / `verify` / `verify-stdin` | [`sm2_sign_verify`](examples/sm2_sign_verify.rs) | [§3](docs/using-gmcrypto-core.md#3-sm2-digital-signatures) |
 | SM2 public-key encryption (GB/T 32918.4) | `encrypt` / `decrypt` | [`sm2_encrypt_decrypt`](examples/sm2_encrypt_decrypt.rs) | [§4](docs/using-gmcrypto-core.md#4-sm2-public-key-encryption) |
 | SM2 key encoding (PKCS#8 / SEC1 / SPKI / PEM) | `key-info` (SEC1/SPKI public key, including PEM; PKCS#8 in example only) | [`sm2_key_encoding`](examples/sm2_key_encoding.rs) | [§5](docs/using-gmcrypto-core.md#5-sm2-key-management-and-serialization) |
 | SM4-CBC / CTR symmetric encryption | `sm4-encrypt` / `sm4-decrypt` (CBC only; CTR in example only) | [`sm4_cbc_ctr`](examples/sm4_cbc_ctr.rs) | [§6](docs/using-gmcrypto-core.md#6-sm4-symmetric-encryption-cbc-and-ctr) |

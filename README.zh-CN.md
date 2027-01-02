@@ -61,6 +61,26 @@ sig=$(cargo run --quiet -- sign hello --id alice@example)
 cargo run -- verify hello "$sig" --id alice@example
 ```
 
+处理管道或文件输入时，使用 `sign-stdin [--id <signer-id>]` 和
+`verify-stdin <der-signature-hex> [--id <signer-id>]`。两个命令都从 `stdin`
+流式读取原始字节直到 EOF，末尾的换行符也参与签名与验证。
+两个命令都省略 `--id` 时，使用默认签名者 ID。
+
+```bash
+sig=$(printf '%s' hello | cargo run --quiet -- sign-stdin)
+printf '%s' hello | cargo run --quiet -- verify-stdin "$sig"
+
+sig=$(cargo run --quiet -- sign-stdin --id alice@example < examples/data/x509_leaf.der)
+cargo run --quiet -- verify-stdin "$sig" --id alice@example < examples/data/x509_leaf.der
+```
+
+读到 EOF 后，`sign-stdin` 以小写十六进制输出 `DER` 签名，末尾加一个换行符。
+`verify-stdin` 输出 `valid`（退出码 0）或 `invalid`（退出码 1）。
+只要消息字节和签名者 ID 一致，`verify` 就能验证 `sign-stdin` 生成的签名，
+`verify-stdin` 也能验证 `sign` 生成的签名。
+`sign -` 和 `sign --stdin` 仍对参数的字面值签名。读取失败时，两个流式命令
+都向 `stderr` 报错，以非零状态码退出，`stdout` 保持为空。
+
 用 SM2 进行加密与解密:
 
 ```bash
@@ -103,7 +123,7 @@ cargo run -- pbkdf2 password 73616c74 10000 32
 | SM3 哈希(GB/T 32905) | `hash <message>` / `hash-stdin` | [`sm3_hashing`](examples/sm3_hashing.rs) | [§1](docs/using-gmcrypto-core.zh-CN.md#1-sm3-hashing) |
 | HMAC-SM3 消息认证 | `hmac <key-hex> <msg>` | [`hmac_and_kdf`](examples/hmac_and_kdf.rs) | [§2](docs/using-gmcrypto-core.zh-CN.md#2-message-authentication-and-key-derivation-hmac-sm3-pbkdf2) |
 | PBKDF2-HMAC-SM3 口令拉伸 | `pbkdf2 <pw> <salt-hex> <iter> <len>` | [`hmac_and_kdf`](examples/hmac_and_kdf.rs) | [§2](docs/using-gmcrypto-core.zh-CN.md#2-message-authentication-and-key-derivation-hmac-sm3-pbkdf2) |
-| SM2 数字签名(GB/T 32918.2) | `sign` / `verify` | [`sm2_sign_verify`](examples/sm2_sign_verify.rs) | [§3](docs/using-gmcrypto-core.zh-CN.md#3-sm2-digital-signatures) |
+| SM2 数字签名(GB/T 32918.2) | `sign` / `sign-stdin` / `verify` / `verify-stdin` | [`sm2_sign_verify`](examples/sm2_sign_verify.rs) | [§3](docs/using-gmcrypto-core.zh-CN.md#3-sm2-digital-signatures) |
 | SM2 公钥加密(GB/T 32918.4) | `encrypt` / `decrypt` | [`sm2_encrypt_decrypt`](examples/sm2_encrypt_decrypt.rs) | [§4](docs/using-gmcrypto-core.zh-CN.md#4-sm2-public-key-encryption) |
 | SM2 密钥编码(PKCS#8 / SEC1 / SPKI / PEM) | `key-info`(SEC1/SPKI 公钥,含 PEM;PKCS#8 仅在示例中) | [`sm2_key_encoding`](examples/sm2_key_encoding.rs) | [§5](docs/using-gmcrypto-core.zh-CN.md#5-sm2-key-management-and-serialization) |
 | SM4-CBC / CTR 对称加密 | `sm4-encrypt` / `sm4-decrypt`(仅 CBC;CTR 仅在示例中) | [`sm4_cbc_ctr`](examples/sm4_cbc_ctr.rs) | [§6](docs/using-gmcrypto-core.zh-CN.md#6-sm4-symmetric-encryption-cbc-and-ctr) |
