@@ -1,4 +1,5 @@
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 const BIN: &str = env!("CARGO_BIN_EXE_gm-crypto-rs-demo");
 
@@ -49,6 +50,117 @@ fn hash_prints_known_sm3_digest() {
         String::from_utf8(output.stdout).expect("utf8 stdout"),
         "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0\n"
     );
+}
+
+// Expected SM3 digests were computed independently with Python's hashlib.
+fn assert_stdin_hash(input: &[u8], expected: &str) {
+    let mut child = Command::new(BIN)
+        .arg("hash-stdin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run hash-stdin");
+    let written = child.stdin.take().expect("piped stdin").write_all(input);
+    let output = child.wait_with_output().expect("wait for hash-stdin");
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    written.expect("write stdin");
+    assert!(output.stderr.is_empty(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), format!("{expected}\n"));
+}
+
+#[test]
+fn hash_stdin_prints_known_sm3_digest() {
+    assert_stdin_hash(
+        b"abc",
+        "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0",
+    );
+}
+
+#[test]
+fn hash_stdin_accepts_empty_input() {
+    assert_stdin_hash(
+        b"",
+        "1ab21d8355cfa17f8e61194831e81a8f22bec8c728fefb747ed035eb5082aa2b",
+    );
+}
+
+#[test]
+fn hash_stdin_includes_the_trailing_newline() {
+    assert_stdin_hash(
+        b"abc\n",
+        "12d4e804e1fcfdc181ed383aa07ba76cc69d8aedcbb7742d6e28ff4fb7776c34",
+    );
+}
+
+#[test]
+fn hash_stdin_preserves_nul_and_invalid_utf8() {
+    assert_stdin_hash(
+        b"\x00\xff\x80abc\x00",
+        "a84cd80100bbe6dc767ac3783bef78acccf452f9179a3f04dd52a1cf676059cf",
+    );
+}
+
+#[test]
+fn hash_stdin_reads_multiple_buffers_and_a_partial_tail() {
+    let mut input = b"0123456789abcdef".repeat(4096);
+    input.extend_from_slice(b"end");
+    assert_stdin_hash(
+        &input,
+        "d435dc62fe499a2872f77acb5369ea4b8991f49c84dc35ecdc3eea485f17cc83",
+    );
+}
+
+#[test]
+fn hash_stdin_rejects_extra_arguments_and_shows_usage() {
+    let output = run(&["hash-stdin", "abc"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let err = stderr(&output);
+    assert!(
+        err.contains("unknown or invalid command: hash-stdin"),
+        "stderr: {err}"
+    );
+    assert!(
+        err.lines()
+            .any(|line| line.trim() == "gm-crypto-rs-demo hash-stdin"),
+        "stderr: {err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn hash_stdin_reports_read_errors_without_a_digest() {
+    // A directory can be opened as stdin, but reading it fails on macOS and Linux.
+    let directory = std::fs::File::open(".").expect("open directory");
+    let output = Command::new(BIN)
+        .arg("hash-stdin")
+        .stdin(directory)
+        .output()
+        .expect("run hash-stdin");
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let err = stderr(&output);
+    assert!(err.contains("read stdin"), "stderr: {err}");
+}
+
+#[test]
+fn hash_keeps_dash_and_stdin_flag_literal() {
+    for (message, expected) in [
+        (
+            "-",
+            "22c248e4ba473e55202eba0ead7072491fc9154f517a10b29b880fd7d5101d07",
+        ),
+        (
+            "--stdin",
+            "a71b0bac9ac208202494df49d08fafdc238ac98c57418850111dea02dc19fc66",
+        ),
+    ] {
+        let output = run(&["hash", message]);
+        assert!(output.status.success(), "stderr: {}", stderr(&output));
+        assert_eq!(stdout(&output), format!("{expected}\n"));
+    }
 }
 
 #[test]

@@ -37,11 +37,25 @@ SM2 commands use the bundled sample key pair. SM4 commands use the bundled
 key and IV. These commands do not accept your own keys; the examples show
 how to call the SDK with explicit key arguments.
 
-Hash a message with SM3:
+Use `hash <message>` to hash a literal argument with SM3. This includes
+`-` and `--stdin`.
 
 ```bash
 cargo run -- hash abc
 ```
+
+`hash-stdin` takes no arguments. It streams raw bytes from `stdin` into SM3
+until EOF, including any trailing newline. The first command below gives the same
+digest as `hash abc`. The second hashes a binary file from this repository.
+
+```bash
+printf '%s' abc | cargo run --quiet -- hash-stdin
+cargo run --quiet -- hash-stdin < examples/data/x509_leaf.der
+```
+
+On success, `hash-stdin` writes only the lowercase hexadecimal SM3 digest
+and a newline to `stdout`. If a read fails, the command reports the error on
+`stderr` and exits with a nonzero status without printing a digest.
 
 Sign and verify with a custom SM2 signer ID:
 
@@ -88,7 +102,7 @@ demonstrate the fuller SDK APIs.
 
 | Use case | CLI | Example | Guide |
 | --- | --- | --- | --- |
-| SM3 hashing (GB/T 32905) | `hash <msg>` | [`sm3_hashing`](examples/sm3_hashing.rs) | [§1](docs/using-gmcrypto-core.md#1-sm3-hashing) |
+| SM3 hashing (GB/T 32905) | `hash <message>` / `hash-stdin` | [`sm3_hashing`](examples/sm3_hashing.rs) | [§1](docs/using-gmcrypto-core.md#1-sm3-hashing) |
 | HMAC-SM3 message authentication | `hmac <key-hex> <msg>` | [`hmac_and_kdf`](examples/hmac_and_kdf.rs) | [§2](docs/using-gmcrypto-core.md#2-message-authentication-and-key-derivation-hmac-sm3-pbkdf2) |
 | PBKDF2-HMAC-SM3 password stretching | `pbkdf2 <pw> <salt-hex> <iter> <len>` | [`hmac_and_kdf`](examples/hmac_and_kdf.rs) | [§2](docs/using-gmcrypto-core.md#2-message-authentication-and-key-derivation-hmac-sm3-pbkdf2) |
 | SM2 digital signatures (GB/T 32918.2) | `sign` / `verify` | [`sm2_sign_verify`](examples/sm2_sign_verify.rs) | [§3](docs/using-gmcrypto-core.md#3-sm2-digital-signatures) |

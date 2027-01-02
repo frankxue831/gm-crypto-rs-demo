@@ -14,6 +14,7 @@ use gmcrypto_core::sm3;
 use gmcrypto_core::sm4::mode_cbc;
 use gmcrypto_core::spki;
 use std::env;
+use std::io::{self, Read};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -31,6 +32,7 @@ fn main() -> ExitCode {
 fn run(args: Vec<String>) -> Result<ExitCode, String> {
     match args.as_slice() {
         [command, message] if command == "hash" => print_hash(message),
+        [command] if command == "hash-stdin" => print_stdin_hash(),
         [command, message] if command == "sign" => print_signature(message, DEFAULT_SIGNER_ID),
         [command, message, flag, signer_id] if command == "sign" && flag == "--id" => {
             print_signature(message, signer_id.as_bytes())
@@ -64,6 +66,26 @@ fn print_hash(message: &str) -> Result<ExitCode, String> {
     let digest = sm3::hash(message.as_bytes());
     println!("{}", encode_hex(&digest));
     Ok(ExitCode::SUCCESS)
+}
+
+fn print_stdin_hash() -> Result<ExitCode, String> {
+    let digest =
+        hash_reader(io::stdin().lock()).map_err(|e| format!("failed to read stdin: {e}"))?;
+    println!("{}", encode_hex(&digest));
+    Ok(ExitCode::SUCCESS)
+}
+
+fn hash_reader(mut input: impl Read) -> io::Result<[u8; 32]> {
+    let mut hasher = sm3::Sm3::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match input.read(&mut buf) {
+            Ok(0) => return Ok(hasher.finalize()),
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 fn print_signature(message: &str, signer_id: &[u8]) -> Result<ExitCode, String> {
@@ -337,6 +359,7 @@ fn print_tour() -> Result<ExitCode, String> {
 fn print_usage() {
     eprintln!("Usage:");
     eprintln!("  gm-crypto-rs-demo hash <message>");
+    eprintln!("  gm-crypto-rs-demo hash-stdin");
     eprintln!("  gm-crypto-rs-demo sign <message> [--id <signer-id>]");
     eprintln!("  gm-crypto-rs-demo verify <message> <der-signature-hex> [--id <signer-id>]");
     eprintln!("  gm-crypto-rs-demo key-info");
@@ -347,4 +370,28 @@ fn print_usage() {
     eprintln!("  gm-crypto-rs-demo hmac <key-hex> <message>");
     eprintln!("  gm-crypto-rs-demo pbkdf2 <password> <salt-hex> <iterations> <out-len>");
     eprintln!("  gm-crypto-rs-demo tour");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hash_reader_retries_interruptions_between_short_reads() {
+        struct ShortReads(u8);
+
+        impl Read for ShortReads {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.0 += 1;
+                match self.0 {
+                    1 => b"a".as_slice().read(buf),
+                    2 => Err(io::ErrorKind::Interrupted.into()),
+                    3 => b"bc".as_slice().read(buf),
+                    _ => Ok(0),
+                }
+            }
+        }
+
+        assert_eq!(hash_reader(ShortReads(0)).unwrap(), sm3::hash(b"abc"));
+    }
 }
