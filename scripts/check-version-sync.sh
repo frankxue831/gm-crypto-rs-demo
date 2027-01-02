@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare the published crate pin with the lockfile and copyable declarations.
+# Check the crates.io source and compare the pin with the lockfile and docs.
 # Run before Cargo can refresh a stale lockfile. Requires Python 3.11+ (tomllib).
 set -euo pipefail
 
@@ -18,6 +18,7 @@ if sys.version_info < (3, 11):
 import tomllib
 
 CRATE = "gmcrypto-core"
+CRATES_IO_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 DOCS = (
     "README.md", "README.zh-CN.md",
     "docs/using-gmcrypto-core.md", "docs/using-gmcrypto-core.zh-CN.md",
@@ -58,15 +59,30 @@ def check_doc(name, pin):
 
 def check():
     manifest = read_toml("Cargo.toml")
-    pin = version(manifest.get("dependencies", {}).get(CRATE))
+    spec = manifest.get("dependencies", {}).get(CRATE)
+    # Report keys only. Source URLs can contain credentials.
+    if isinstance(spec, dict):
+        for key in ("path", "git", "registry-index", "workspace"):
+            if key in spec:
+                yield f"Cargo.toml: {CRATE} must come directly from crates.io ({key} is not allowed)"
+        if spec.get("registry", "crates-io") != "crates-io":
+            yield f"Cargo.toml: {CRATE} registry must be crates-io"
+        if spec.get("package", CRATE) != CRATE:
+            yield f"Cargo.toml: {CRATE} cannot refer to another package"
+
+    pin = version(spec)
     if not isinstance(pin, str) or not re.fullmatch(r"=[0-9]+\.[0-9]+\.[0-9]+", pin):
         yield f"Cargo.toml: expected exact {CRATE} =X.Y.Z, found {pin!r}"
         return
 
     lock = read_toml("Cargo.lock")
-    locked = [p.get("version") for p in lock.get("package", []) if p.get("name") == CRATE]
+    packages = [p for p in lock.get("package", []) if p.get("name") == CRATE]
+    locked = [p.get("version") for p in packages]
     if locked != [pin[1:]]:
         yield f"Cargo.lock: expected one {CRATE} {pin[1:]}, found {locked!r}"
+    elif packages[0].get("source") != CRATES_IO_SOURCE:
+        reason = "missing" if "source" not in packages[0] else "unexpected"
+        yield f"Cargo.lock: {reason} source for {CRATE} {pin[1:]}, expected crates.io"
 
     for name in DOCS:
         yield from check_doc(name, pin)
