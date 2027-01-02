@@ -36,11 +36,23 @@ cargo run -- tour
 SM2 命令使用仓库自带的示例密钥对,SM4 命令使用自带的示例密钥和 IV。
 这些命令不接受用户自己的密钥;示例代码展示了如何显式传入密钥来调用 SDK。
 
-用 SM3 对消息进行哈希:
+用 `hash <message>` 对参数的字面值进行 SM3 哈希。`-` 和 `--stdin` 也按字面值处理。
 
 ```bash
 cargo run -- hash abc
 ```
+
+`hash-stdin` 不接受参数。它从 `stdin` 流式读取原始字节直到 EOF，
+末尾的换行符也参与哈希。下面第一条命令的摘要与 `hash abc` 相同，
+第二条命令对仓库中的一个二进制文件进行哈希。
+
+```bash
+printf '%s' abc | cargo run --quiet -- hash-stdin
+cargo run --quiet -- hash-stdin < examples/data/x509_leaf.der
+```
+
+成功时，`hash-stdin` 只向 `stdout` 输出小写十六进制的 SM3 摘要和一个换行符。
+读取失败时，命令向 `stderr` 报错，以非零状态码退出，不输出摘要。
 
 使用自定义 SM2 签名者 ID 进行签名与验证:
 
@@ -88,7 +100,7 @@ cargo run -- pbkdf2 password 73616c74 10000 32
 
 | 使用场景 | CLI | 示例 | 指南 |
 | --- | --- | --- | --- |
-| SM3 哈希(GB/T 32905) | `hash <msg>` | [`sm3_hashing`](examples/sm3_hashing.rs) | [§1](docs/using-gmcrypto-core.zh-CN.md#1-sm3-hashing) |
+| SM3 哈希(GB/T 32905) | `hash <message>` / `hash-stdin` | [`sm3_hashing`](examples/sm3_hashing.rs) | [§1](docs/using-gmcrypto-core.zh-CN.md#1-sm3-hashing) |
 | HMAC-SM3 消息认证 | `hmac <key-hex> <msg>` | [`hmac_and_kdf`](examples/hmac_and_kdf.rs) | [§2](docs/using-gmcrypto-core.zh-CN.md#2-message-authentication-and-key-derivation-hmac-sm3-pbkdf2) |
 | PBKDF2-HMAC-SM3 口令拉伸 | `pbkdf2 <pw> <salt-hex> <iter> <len>` | [`hmac_and_kdf`](examples/hmac_and_kdf.rs) | [§2](docs/using-gmcrypto-core.zh-CN.md#2-message-authentication-and-key-derivation-hmac-sm3-pbkdf2) |
 | SM2 数字签名(GB/T 32918.2) | `sign` / `verify` | [`sm2_sign_verify`](examples/sm2_sign_verify.rs) | [§3](docs/using-gmcrypto-core.zh-CN.md#3-sm2-digital-signatures) |
