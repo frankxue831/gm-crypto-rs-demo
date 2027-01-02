@@ -7,8 +7,8 @@ use gmcrypto_core::hmac::hmac_sm3;
 use gmcrypto_core::kdf::pbkdf2_hmac_sm3;
 use gmcrypto_core::pem;
 use gmcrypto_core::sm2::{
-    compute_z, decrypt as sm2_decrypt, encrypt as sm2_encrypt, sign_with_id, verify_with_id,
-    DEFAULT_SIGNER_ID,
+    compute_z, decrypt as sm2_decrypt, encrypt as sm2_encrypt, sign_digest, sign_with_id,
+    verify_digest, verify_with_id, Sm2Digest, Sm2Hasher, DEFAULT_SIGNER_ID,
 };
 use gmcrypto_core::sm3;
 use gmcrypto_core::sm4::mode_cbc;
@@ -37,6 +37,10 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
         [command, message, flag, signer_id] if command == "sign" && flag == "--id" => {
             print_signature(message, signer_id.as_bytes())
         }
+        [command] if command == "sign-stdin" => print_stdin_signature(DEFAULT_SIGNER_ID),
+        [command, flag, signer_id] if command == "sign-stdin" && flag == "--id" => {
+            print_stdin_signature(signer_id.as_bytes())
+        }
         [command, message, signature_hex] if command == "verify" => {
             print_verification(message, signature_hex, DEFAULT_SIGNER_ID)
         }
@@ -44,6 +48,14 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             if command == "verify" && flag == "--id" =>
         {
             print_verification(message, signature_hex, signer_id.as_bytes())
+        }
+        [command, signature_hex] if command == "verify-stdin" => {
+            print_stdin_verification(signature_hex, DEFAULT_SIGNER_ID)
+        }
+        [command, signature_hex, flag, signer_id]
+            if command == "verify-stdin" && flag == "--id" =>
+        {
+            print_stdin_verification(signature_hex, signer_id.as_bytes())
         }
         [command] if command == "key-info" => print_key_info(),
         [command, message] if command == "encrypt" => print_sm2_ciphertext(message),
@@ -75,17 +87,28 @@ fn print_stdin_hash() -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn hash_reader(mut input: impl Read) -> io::Result<[u8; 32]> {
+fn hash_reader(input: impl Read) -> io::Result<[u8; 32]> {
     let mut hasher = sm3::Sm3::new();
+    read_chunks(input, |chunk| hasher.update(chunk))?;
+    Ok(hasher.finalize())
+}
+
+fn read_chunks(mut input: impl Read, mut update: impl FnMut(&[u8])) -> io::Result<()> {
     let mut buf = [0u8; 8192];
     loop {
         match input.read(&mut buf) {
-            Ok(0) => return Ok(hasher.finalize()),
-            Ok(n) => hasher.update(&buf[..n]),
+            Ok(0) => return Ok(()),
+            Ok(n) => update(&buf[..n]),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         }
     }
+}
+
+fn sm2_stdin_digest(mut hasher: Sm2Hasher) -> Result<Sm2Digest, String> {
+    read_chunks(io::stdin().lock(), |chunk| hasher.update(chunk))
+        .map_err(|e| format!("failed to read stdin: {e}"))?;
+    Ok(hasher.finalize())
 }
 
 fn print_signature(message: &str, signer_id: &[u8]) -> Result<ExitCode, String> {
@@ -97,6 +120,17 @@ fn print_signature(message: &str, signer_id: &[u8]) -> Result<ExitCode, String> 
     Ok(ExitCode::SUCCESS)
 }
 
+fn print_stdin_signature(signer_id: &[u8]) -> Result<ExitCode, String> {
+    let key = sample_private_key();
+    let public = key.public_key();
+    let hasher = Sm2Hasher::new(&public, signer_id).ok_or_else(|| "signing failed".to_owned())?;
+    let digest = sm2_stdin_digest(hasher)?;
+    let signature =
+        sign_digest(&key, &digest, &mut os_rng()).map_err(|_| "signing failed".to_owned())?;
+    println!("{}", encode_hex(&signature));
+    Ok(ExitCode::SUCCESS)
+}
+
 fn print_verification(
     message: &str,
     signature_hex: &str,
@@ -104,12 +138,28 @@ fn print_verification(
 ) -> Result<ExitCode, String> {
     let signature = decode_hex(signature_hex)?;
     let public = sample_public_key();
-    if verify_with_id(&public, signer_id, message.as_bytes(), &signature) {
+    let valid = verify_with_id(&public, signer_id, message.as_bytes(), &signature);
+    Ok(print_verification_result(valid))
+}
+
+fn print_stdin_verification(signature_hex: &str, signer_id: &[u8]) -> Result<ExitCode, String> {
+    let signature = decode_hex(signature_hex)?;
+    let public = sample_public_key();
+    let Some(hasher) = Sm2Hasher::new(&public, signer_id) else {
+        return Ok(print_verification_result(false));
+    };
+    let digest = sm2_stdin_digest(hasher)?;
+    let valid = verify_digest(&public, &digest, &signature);
+    Ok(print_verification_result(valid))
+}
+
+fn print_verification_result(valid: bool) -> ExitCode {
+    if valid {
         println!("valid");
-        Ok(ExitCode::SUCCESS)
+        ExitCode::SUCCESS
     } else {
         println!("invalid");
-        Ok(ExitCode::from(1))
+        ExitCode::from(1)
     }
 }
 
@@ -361,7 +411,9 @@ fn print_usage() {
     eprintln!("  gm-crypto-rs-demo hash <message>");
     eprintln!("  gm-crypto-rs-demo hash-stdin");
     eprintln!("  gm-crypto-rs-demo sign <message> [--id <signer-id>]");
+    eprintln!("  gm-crypto-rs-demo sign-stdin [--id <signer-id>]");
     eprintln!("  gm-crypto-rs-demo verify <message> <der-signature-hex> [--id <signer-id>]");
+    eprintln!("  gm-crypto-rs-demo verify-stdin <der-signature-hex> [--id <signer-id>]");
     eprintln!("  gm-crypto-rs-demo key-info");
     eprintln!("  gm-crypto-rs-demo encrypt <message>");
     eprintln!("  gm-crypto-rs-demo decrypt <der-ciphertext-hex>");
