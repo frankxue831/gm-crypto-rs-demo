@@ -183,8 +183,16 @@ cargo run -- pbkdf2 password 73616c74 10000 32
 ## 测试
 
 升级 `gmcrypto-core` 时，请在运行可能刷新 `Cargo.lock` 的 Cargo 命令前检查版本。
-脚本以 `Cargo.toml` 中钉住的精确版本为准，核对锁文件以及中英文 README、
-中英文指南、`AGENTS.md` 和 `CLAUDE.md` 中的单行依赖声明。
+脚本要求 `Cargo.toml` 将依赖固定到 crates.io 上的精确版本。表形式的依赖声明
+可以包含 `features` 或 `registry = "crates-io"`。即使版本一致，脚本也会拒绝
+`path`、`git` 和自定义注册表。脚本也会拒绝根目录 `Cargo.toml` 中针对
+`gmcrypto-core` 的 `[patch]`（包括使用 `package` 别名或以 URL 为表名的情况）
+和 `[replace]`（包括带来源的包 ID）覆盖。脚本不读取用户级 Cargo 配置。
+`Cargo.lock` 中必须恰好有一条 `gmcrypto-core`
+记录，版本与固定版本一致，且 `source` 指向 crates.io。
+
+脚本还会核对中英文 README、中英文指南、`AGENTS.md` 和 `CLAUDE.md`
+中的单行依赖声明是否与固定版本一致。
 检查脚本及其回归测试只使用 Python 3.11 或更新版本的标准库。
 
 ```bash

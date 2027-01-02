@@ -8,6 +8,9 @@ import unittest
 
 CHECK = Path(__file__).with_name("check-version-sync.sh").resolve()
 PIN = 'gmcrypto-core = "=2.3.4"'
+LOCKED = '[[package]]\nname = "gmcrypto-core"\nversion = "2.3.4"\n'
+CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
+OTHER_URL = "https://fixture@example.invalid/index"
 READMES = ("README.md", "README.zh-CN.md")
 GUIDES = ("docs/using-gmcrypto-core.md", "docs/using-gmcrypto-core.zh-CN.md")
 
@@ -19,7 +22,7 @@ class VersionSync(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root / "docs").mkdir()
         self.write("Cargo.toml", f'[dependencies]\nother = "5"\n{PIN}\n')
-        self.write("Cargo.lock", '[[package]]\nname = "gmcrypto-core"\nversion = "2.3.4"\n')
+        self.write("Cargo.lock", LOCKED + f'source = "{CRATES_IO}"\n')
         for name in (*READMES, *GUIDES):
             self.write(name, f'```toml\n{PIN}\n```\n')
         for name in ("AGENTS.md", "CLAUDE.md"):
@@ -28,8 +31,14 @@ class VersionSync(unittest.TestCase):
     def write(self, name, text):
         (self.root / name).write_text(text, encoding="utf-8")
 
+    def write_override(self, table):
+        # Keep the direct pin and the pre-override crates.io lockfile valid.
+        self.write("Cargo.toml", f'[dependencies]\n{PIN}\n\n{table}\n')
+
     def check(self, code, *details):
         run = subprocess.run([CHECK], cwd=self.root, capture_output=True, text=True)
+        self.assertNotIn(OTHER_URL, run.stdout + run.stderr)
+        self.assertNotIn("../local", run.stdout + run.stderr)
         self.assertEqual(run.returncode, code, run.stdout + run.stderr)
         for detail in details:
             self.assertIn(detail, run.stderr)
@@ -65,6 +74,79 @@ class VersionSync(unittest.TestCase):
             with self.subTest(value=value):
                 self.write("Cargo.toml", f'[dependencies]\ngmcrypto-core = "{value}"\n')
                 self.check(1, "Cargo.toml", value)
+
+    def test_crates_io_feature_tables(self):
+        for registry in ("", ', registry = "crates-io"'):
+            with self.subTest(registry=registry):
+                self.write("Cargo.toml", '[dependencies]\nother = { path = "../other" }\n'
+                           'gmcrypto-core = { version = "=2.3.4", features = ["aead"]'
+                           + registry + ' }\n')
+                self.check(0)
+
+    def test_manifest_source_overrides(self):
+        for key, value in (
+            ("path", '"../local"'),
+            ("git", f'"{OTHER_URL}"'),
+            ("registry", '"mirror"'),
+            ("registry-index", f'"{OTHER_URL}"'),
+            ("workspace", "true"),
+            ("package", '"another-crate"'),
+        ):
+            with self.subTest(key=key):
+                self.write("Cargo.toml", '[dependencies.gmcrypto-core]\n'
+                           f'version = "=2.3.4"\n{key} = {value}\n')
+                self.check(1, "Cargo.toml", "gmcrypto-core", key)
+
+    def test_patch_overrides(self):
+        for table in (
+            '[patch.crates-io]\ngmcrypto-core = { path = "../local" }',
+            f'[patch.crates-io]\nalias = {{ package = "gmcrypto-core", git = "{OTHER_URL}" }}',
+            f'[patch."{OTHER_URL}"]\ngmcrypto-core = {{ path = "../local" }}',
+        ):
+            with self.subTest(table=table):
+                self.write_override(table)
+                self.check(1, "Cargo.toml", "[patch]", "gmcrypto-core")
+
+    def test_replace_overrides(self):
+        for package_id in (
+            "gmcrypto-core:2.3.4", "gmcrypto-core@2.3.4", "gmcrypto-core 2.3.4",
+            f"registry+{OTHER_URL}#gmcrypto-core:2.3.4",
+            f"git+{OTHER_URL}#gmcrypto-core@2.3.4",
+            f"{OTHER_URL}/gmcrypto-core#2.3.4",
+        ):
+            with self.subTest(package_id=package_id):
+                self.write_override(f'[replace]\n"{package_id}" = {{ path = "../local" }}')
+                self.check(1, "Cargo.toml", "[replace]", "gmcrypto-core")
+
+    def test_unrelated_overrides(self):
+        for table in (
+            '[patch.crates-io]\ngmcrypto-core-extra = { path = "../local" }',
+            f'[patch."{OTHER_URL}/gmcrypto-core"]\nalias = {{ package = "other", path = "../local" }}',
+            '[replace]\n"gmcrypto-core-extra:2.3.4" = { path = "../local" }',
+            f'[replace]\n"{OTHER_URL}/gmcrypto-core#other@2.3.4" = {{ path = "../local" }}',
+        ):
+            with self.subTest(table=table):
+                self.write_override(table)
+                self.check(0)
+
+    def test_duplicate_patch_table_does_not_expose_url(self):
+        self.write_override(f'[patch."{OTHER_URL}"]\n[patch."{OTHER_URL}"]')
+        self.check(1, "Cargo.toml")
+
+    def test_missing_locked_source(self):
+        self.write("Cargo.lock", LOCKED + '[[package]]\nname = "other"\n'
+                   f'version = "2.3.4"\nsource = "{CRATES_IO}"\n')
+        self.check(1, "Cargo.lock", "gmcrypto-core", "missing", "source")
+
+    def test_non_crates_io_locked_source(self):
+        for source in (f"git+{OTHER_URL}#abc", f"registry+{OTHER_URL}", CRATES_IO + "-mirror"):
+            with self.subTest(source=source):
+                self.write("Cargo.lock", LOCKED + f'source = "{source}"\n')
+                self.check(1, "Cargo.lock", "gmcrypto-core", "source", "crates.io")
+
+    def test_duplicate_locked_version(self):
+        self.write("Cargo.lock", LOCKED + f'source = "{CRATES_IO}"\n' + LOCKED)
+        self.check(1, "Cargo.lock", "expected one gmcrypto-core 2.3.4")
 
     def test_ambiguous_lockfile(self):
         self.write("Cargo.lock", '[[package]]\nname = "gmcrypto-core"\nversion = "2.3.4"\n'
